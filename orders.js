@@ -1,5 +1,5 @@
 /* ============================================================
-   صيدليات الهادي — السلة / إتمام الطلب / تتبع الطلب / لوحة التحكم
+   ALHADY Pharmacy — السلة / إتمام الطلب / تتبع الطلب / لوحة التحكم
    ============================================================ */
 (function () {
   "use strict";
@@ -32,7 +32,7 @@
     const payload = {
       access_key: S.emailKey,
       subject: "🛒 طلب جديد " + o.no + " — " + o.customer.name,
-      from_name: "صيدليات الهادي — طلب من الموقع",
+      from_name: "ALHADY Pharmacy — طلب من الموقع",
       botcheck: false,
       "رقم الطلب": o.no,
       "اسم العميل": o.customer.name,
@@ -75,7 +75,7 @@
             '<div class="cart-list">' +
               items.map(function (l) {
                 const p = byId(l.id);
-                return '<div class="cart-item"><div class="ci-tile">' + p.icon + "</div>" +
+                return '<div class="cart-item"><div class="ci-tile' + (p.img ? " pimg i" + p.img : "") + '">' + (p.img ? "" : p.icon) + "</div>" +
                   '<div><h4>' + esc(p.name) + '</h4><div class="ci-sub">' + esc(p.brand) + " • " + esc(p.unit) + " • " + money(p.price) + "</div>" +
                   '<div class="qty" style="margin-top:8px"><button type="button" data-cq="' + p.id + '" data-d="-1" aria-label="تقليل">−</button>' +
                   '<input type="number" value="' + l.qty + '" min="1" max="' + Math.max(1, p.stock) + '" data-cqi="' + p.id + '" aria-label="الكمية">' +
