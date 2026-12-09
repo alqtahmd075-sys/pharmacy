@@ -1,5 +1,5 @@
 /* ============================================================
-   صيدليات الهادي — نواة التطبيق: أدوات مساعدة، سلة، راوتر،
+   ALHADY Pharmacy — نواة التطبيق: أدوات مساعدة، سلة، راوتر،
    صفحات: الرئيسية / الأدوية / تفاصيل الدواء
    ============================================================ */
 (function () {
@@ -78,8 +78,8 @@
     else if (p.tag) flag = '<span class="p-flag">' + esc(p.tag) + "</span>";
     return (
       '<article class="p-card">' +
-        '<a href="#/product/' + p.id + '" class="p-tile" style="background:' + c.color + '">' + flag +
-          "<span>" + p.icon + "</span></a>" +
+        '<a href="#/product/' + p.id + '" class="p-tile' + (p.img ? " pimg i" + p.img : "") + '" aria-label="' + esc(p.name) + '">' + flag +
+          (p.img ? "" : "<span>" + p.icon + "</span>") + "</a>" +
         '<div class="p-body">' +
           '<span class="p-cat">' + esc(c.name) + "</span>" +
           '<a href="#/product/' + p.id + '"><h3 class="p-name">' + esc(p.name) + "</h3></a>" +
@@ -104,7 +104,7 @@
           '<div>' +
             '<span class="eyebrow">🚚 توصيل خلال 60 دقيقة داخل القاهرة والجيزة</span>' +
             "<h1>الدوا اللي محتاجه <em>بيوصلك</em><br>من أقرب فرع ليك</h1>" +
-            '<p class="lead">اطلب من صيدليات الهادي أونلاين: أدوية ومستلزمات من فروعنا، بأسعار واضحة، وصيدلي بيراجع كل طلب قبل ما يخرج.</p>' +
+            '<p class="lead">اطلب من ALHADY Pharmacy أونلاين: أدوية ومستلزمات من فروعنا، بأسعار واضحة، وصيدلي بيراجع كل طلب قبل ما يخرج.</p>' +
             '<form class="hero-search" id="heroSearch">' +
               '<input id="heroQ" type="search" placeholder="ابحث باسم الدوا أو الشركة… مثال: بانادول" aria-label="ابحث عن دواء">' +
               '<button class="btn" type="submit">ابحث 🔍</button>' +
@@ -137,6 +137,16 @@
             }).join("") +
           "</div>" +
         "</div></section>" +
+
+        '<section class="section"><div class="wrap">' +
+          '<a class="promo" href="#/shop">' +
+            '<div class="promo-txt"><span class="promo-tag">عروض الأسبوع</span>' +
+              '<h2>خصم لحد ٣٠٪ على الفيتامينات والمكملات</h2>' +
+              '<p>أكثر من ٣٦ دواء ومستلزم طبي، والتوصيل مجاني للطلبات فوق ٣٥٠ ج.م.</p>' +
+              '<span class="btn">تسوّق العروض ←</span></div>' +
+            '<div class="promo-img"><img src="banner.jpg" alt="عروض ALHADY Pharmacy"></div>' +
+          '</a>' +
+        '</div></section>' +
 
         '<section class="section alt"><div class="wrap">' +
           '<div class="section-head"><div><h2>الأكثر طلبًا</h2><p>أدوية ومستلزمات بيطلبها عملاؤنا كل يوم</p></div>' +
@@ -285,7 +295,7 @@
       return (
         '<div class="wrap"><div class="crumbs"><a href="#/">الرئيسية</a> ‹ <a href="#/shop">الأدوية</a> ‹ <a href="#/shop?cat=' + p.cat + '">' + esc(c.name) + "</a> ‹ <span>" + esc(p.name) + "</span></div>" +
         '<div class="pd">' +
-          '<div><div class="pd-media" style="background:' + c.color + '"><span>' + p.icon + "</span></div>" +
+          '<div><div class="pd-media' + (p.img ? " pimg i" + p.img : "") + '">' + (p.img ? "" : "<span>" + p.icon + "</span>") + "</div>" +
             '<div class="assurance">' +
               "<div><b>توصيل 60 دقيقة</b>داخل القاهرة والجيزة</div>" +
               "<div><b>دفع عند الاستلام</b>أو إنستاباي</div>" +
@@ -348,6 +358,10 @@
   function navActive(name) {
     $$(".nav-links a").forEach(function (a) {
       a.classList.toggle("active", a.dataset.nav === name || (name === "product" && a.dataset.nav === "shop"));
+    });
+    var tab = name === "product" ? "shop" : name === "checkout" || name === "done" ? "cart" : name;
+    $$(".tabbar a").forEach(function (a) {
+      a.classList.toggle("active", a.dataset.tab === tab);
     });
   }
 
