@@ -1,5 +1,5 @@
 /* ============================================================
-   صيدليات الهادي — بيانات الموقع (ملف واحد للتعديل)
+   ALHADY Pharmacy — بيانات الموقع (ملف واحد للتعديل)
    عدّل الأدوية والفئات والإعدادات من هنا فقط.
    ============================================================ */
 (function () {
@@ -15,8 +15,8 @@
 
   window.HADY = {
     settings: {
-      brand: "صيدليات الهادي",
-      brandEn: "AL-HADY PHARMACIES",
+      brand: "ALHADY Pharmacy",
+      brandEn: "ALHADY Pharmacy",
       tagline: "الدوا بيوصلك لحد باب البيت",
       phones: ["01202022003", "01021946722"],
       whatsapp: "201202022003",
@@ -312,4 +312,12 @@
       })
     ]
   };
+
+  /* صور المنتجات: رقم الصورة في ملف products.jpg (شبكة 3×2) */
+  const seen = {};
+  window.HADY.products.forEach(function (pr) {
+    const ci = window.HADY.categories.findIndex(function (c) { return c.id === pr.cat; });
+    seen[pr.cat] = (seen[pr.cat] || 0) + 1;
+    pr.img = (Math.max(0, ci) * 2 + seen[pr.cat] - 1) % 6 + 1;
+  });
 })();
