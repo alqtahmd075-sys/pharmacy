@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax check every JavaScript file
+        run: git ls-files -z '*.js' '*.mjs' | xargs -0 -r -n1 node --check
+
+      - name: Local links and assets resolve
+        run: |
+          cat > "$RUNNER_TEMP/links.cjs" <<'JS'
+          const fs = require('fs');
+          const path = require('path');
+          const { execSync } = require('child_process');
+
+          // Paths known to be missing today; remove an entry once the file exists.
+          const ignore = new Set([]);
+
+          const files = execSync('git ls-files "*.html" "*.css"').toString().trim().split('\n').filter(Boolean);
+          let bad = 0;
+          for (const file of files) {
+            const src = fs.readFileSync(file, 'utf8');
+            const re = /(?:src|href)\s*=\s*["']([^"']+)["']|url\(\s*["']?([^"')]+)["']?\s*\)/g;
+            for (const m of src.matchAll(re)) {
+              const url = (m[1] || m[2] || '').trim();
+              if (!url || /^(https?:)?\/\//.test(url) || /^(mailto|tel|data|javascript):/.test(url) || url.startsWith('#')) continue;
+              const rel = url.split('#')[0].split('?')[0];
+              if (!rel || rel.startsWith('/')) continue;
+              const target = path.normalize(path.join(path.dirname(file), rel));
+              if (ignore.has(target)) continue;
+              if (!fs.existsSync(target)) { console.log('missing:', file, '->', url); bad++; }
+            }
+          }
+          if (bad) { console.log(bad + ' missing local target(s)'); process.exit(1); }
+          console.log('all local links resolve');
+          JS
+          node "$RUNNER_TEMP/links.cjs"
