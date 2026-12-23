@@ -1,5 +1,6 @@
 /* ============================================================
    ALHADY Pharmacy — السلة / إتمام الطلب / تتبع الطلب / لوحة التحكم
+   الطلبات بقت بتتخزن على السيرفر عن طريق /api، مش على متصفح العميل.
    ============================================================ */
 (function () {
   "use strict";
@@ -7,7 +8,7 @@
   const A = window.HADY_APP;
   const V = window.HV, $ = A.$, $$ = A.$$, money = A.money, esc = A.esc, byId = A.byId, digits = A.digits, LS = A.LS, CART = A.CART, toast = A.toast;
 
-  const ORDERS = "hady_orders";
+  const LAST = "hady_last_order";
   const STATUS = {
     new: { label: "طلب جديد", cls: "new", icon: "📥" },
     preparing: { label: "قيد التحضير", cls: "preparing", icon: "🧑‍⚕️" },
@@ -16,45 +17,29 @@
     canceled: { label: "ملغي", cls: "canceled", icon: "✖️" }
   };
 
-  function orders() { return LS.get(ORDERS, []); }
-  function saveOrders(a) { LS.set(ORDERS, a.slice(0, 200)); }
-  function newOrderNo() {
-    const d = new Date();
-    return "HD-" + String(d.getFullYear()).slice(2) + A.pad(d.getMonth() + 1) + A.pad(d.getDate()) + "-" + String(Math.floor(1000 + Math.random() * 9000));
-  }
   function arDate(iso) {
     try { return new Date(iso).toLocaleString("ar-EG", { dateStyle: "medium", timeStyle: "short" }); }
     catch (e) { return iso; }
   }
 
-  /* ---------------- email ---------------- */
-  async function sendOrderEmail(o) {
-    const payload = {
-      access_key: S.emailKey,
-      subject: "🛒 طلب جديد " + o.no + " — " + o.customer.name,
-      from_name: "ALHADY Pharmacy — طلب من الموقع",
-      botcheck: false,
-      "رقم الطلب": o.no,
-      "اسم العميل": o.customer.name,
-      "الموبايل": o.customer.phone,
-      "المدينة / المنطقة": o.customer.city,
-      "العنوان": o.customer.address,
-      "ميعاد التوصيل": o.slot,
-      "طريقة الدفع": o.payment,
-      "الأصناف": o.items.map(function (i) { return i.name + " × " + i.qty + " = " + (i.qty * i.price) + " ج.م"; }).join(" | "),
-      "الإجمالي": o.total + " ج.م (توصيل " + o.delivery + " ج.م)",
-      "ملاحظات / رقم الروشتة": o.customer.notes || "—",
-      "وقت الطلب": arDate(o.at)
-    };
-    const r = await fetch("https://api.web3forms.com/submit", {
-      method: "POST",
+  /* ---------------- api helper ---------------- */
+  async function api(path, opts) {
+    const r = await fetch(path, Object.assign({
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(payload)
-    });
-    const j = await r.json();
-    if (!j.success) throw new Error(j.message || "send failed");
+      credentials: "same-origin"
+    }, opts || {}));
+    let j = {};
+    try { j = await r.json(); } catch (e) {}
+    if (!r.ok || j.ok === false) {
+      const err = new Error(j.error || ("http_" + r.status));
+      err.status = r.status;
+      err.fields = j.fields || [];
+      throw err;
+    }
     return j;
   }
+
+  function lastOrder() { return LS.get(LAST, null); }
 
   /* ---------------- cart view ---------------- */
   V.cart = {
@@ -192,32 +177,40 @@
           return;
         }
         const btn = $("#placeBtn");
+        const label = btn.textContent;
         btn.disabled = true;
         btn.textContent = "جاري إرسال الطلب…";
-        const items = CART.items().map(function (l) {
-          const p = byId(l.id);
-          return { id: p.id, name: p.name, qty: l.qty, price: p.price };
-        });
-        const order = {
-          no: newOrderNo(),
-          at: new Date().toISOString(),
-          items: items,
-          subtotal: CART.subtotal(),
-          delivery: CART.delivery(),
-          total: CART.total(),
+        const lines = CART.items().map(function (l) { return { id: l.id, qty: l.qty }; });
+        const payload = {
+          items: lines,
           customer: { name: name, phone: phone, city: city, address: area + " — " + addr, notes: $("#c_notes").value.trim() },
           payment: (f.querySelector('input[name="pay"]:checked') || {}).value || "الدفع عند الاستلام",
           slot: $("#c_slot").value,
-          status: "new",
-          emailed: false
+          website: "" /* honeypot: real visitors leave this empty */
         };
-        let emailed = false;
-        try { await sendOrderEmail(order); emailed = true; }
-        catch (err) { emailed = false; }
-        order.emailed = emailed;
-        const all = orders(); all.unshift(order); saveOrders(all);
-        CART.clear();
-        location.hash = "#/done/" + order.no + (emailed ? "" : "?mail=0");
+        try {
+          const res = await api("/api/orders", { method: "POST", body: JSON.stringify(payload) });
+          const snapshot = {
+            no: res.no, at: res.at, total: res.total, emailed: res.emailed, status: "new",
+            items: CART.items().map(function (l) { const p = byId(l.id); return { name: p.name, qty: l.qty, price: p.price }; }),
+            customer: payload.customer, payment: payload.payment, slot: payload.slot
+          };
+          LS.set(LAST, snapshot);
+          CART.clear();
+          location.hash = "#/done/" + res.no + (res.emailed ? "" : "?mail=0");
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = label;
+          if (err.fields && err.fields.length) {
+            const map = { name: "#c_name", phone: "#c_phone", city: "#c_city", address: "#c_addr" };
+            err.fields.forEach(function (k) { if (map[k]) mark(map[k], false); });
+            toast("راجع البيانات الناقصة في الفورم", "bad");
+          } else if (err.status === 429) {
+            toast("حاول تاني بعد شوية، في محاولات كتير دلوقتي", "bad");
+          } else {
+            toast("مقدرناش نسجل الطلب. جرّب تاني أو كلّمنا على واتساب", "bad");
+          }
+        }
       });
     }
   };
@@ -226,9 +219,12 @@
   V.done = {
     render(seg, params) {
       const no = seg[0];
-      const o = orders().find((x) => x.no === no);
+      const cached = lastOrder();
+      const o = cached && cached.no === no ? cached : null;
       if (!o) {
-        return '<div class="wrap"><section class="section"><div class="empty"><div class="ico">🧾</div><h3>مفيش طلب بالرقم ده</h3><p>لو عندك رقم الطلب جرّب تتبعه من صفحة التتبع.</p><a class="btn" href="#/track">تتبع طلب</a></div></section></div>';
+        return '<div class="wrap"><section class="section"><div class="empty"><div class="ico">🧾</div><h3>مفيش تفاصيل للطلب ده على الجهاز</h3>' +
+          "<p>لو عندك رقم الطلب ورقم الموبايل، تقدر تتابعه من صفحة التتبع.</p>" +
+          '<a class="btn" href="#/track/' + esc(no || "") + '">تتبع الطلب</a></div></section></div>';
       }
       const mailFail = params.get("mail") === "0";
       return (
@@ -237,7 +233,7 @@
           "<h1>طلبك وصل للصيدلية</h1>" +
           "<p>هنراجع الطلب ونتواصل معاك على " + esc(o.customer.phone) + " لتأكيده قبل الخروج.</p>" +
           '<div class="order-no">' + esc(o.no) + "</div>" +
-          (mailFail ? '<div class="note" style="text-align:start">تم حفظ طلبك على الجهاز، لكن إرسال الإشعار للإيميل لم يكتمل. للتأكيد السريع كلّمنا على واتساب: <b dir="ltr">' + esc(S.phones[0]) + "</b></div>" : "") +
+          (mailFail ? '<div class="note" style="text-align:start">طلبك متسجل عندنا، لكن إشعار الإيميل ما وصلش. للتأكيد السريع كلّمنا على واتساب: <b dir="ltr">' + esc(S.phones[0]) + "</b></div>" : "") +
           '<div class="recap">' +
             '<div class="sum-row"><span>عدد الأصناف</span><b>' + o.items.length + "</b></div>" +
             '<div class="sum-row"><span>الإجمالي</span><b>' + money(o.total) + "</b></div>" +
@@ -255,94 +251,146 @@
   };
 
   /* ---------------- tracking ---------------- */
+  function timeline(status) {
+    const steps = ["new", "preparing", "shipped", "delivered"];
+    const idx = steps.indexOf(status);
+    if (status === "canceled") return '<div class="note">الطلب اتلغى. لو محتاج مساعدة كلّمنا على ' + esc(S.phones[0]) + "</div>";
+    return '<div class="timeline">' + steps.map(function (s, i) {
+      const cls = i < idx ? "done" : i === idx ? "now" : "";
+      return '<div class="tl-step ' + cls + '"><div class="tl-dot">' + (i <= idx ? STATUS[s].icon : i + 1) + "</div>" +
+        "<div><b>" + STATUS[s].label + "</b><span>" + (i < idx ? "تم" : i === idx ? "الحالة الحالية" : "في الانتظار") + "</span></div></div>";
+    }).join("") + "</div>";
+  }
+
   V.track = {
     render(seg) {
       const q = seg[0] || "";
-      let found = null, searched = !!q;
-      if (q) found = orders().find((o) => o.no.toLowerCase() === q.toLowerCase() || digits(o.customer.phone) === digits(q));
-      const steps = ["new", "preparing", "shipped", "delivered"];
-      let result = "";
-      if (searched && !found) {
-        result = '<div class="note">مفيش طلب بالرقم أو الموبايل ده على الجهاز الحالي. جرّب رقم الطلب اللي وصلك في رسالة التأكيد.</div>';
-      } else if (found) {
-        const idx = steps.indexOf(found.status);
-        const canceled = found.status === "canceled";
-        result =
-          '<div class="summary" style="margin-top:20px;position:static">' +
-            '<div class="sum-row"><span>رقم الطلب</span><b>' + esc(found.no) + "</b></div>" +
-            '<div class="sum-row"><span>تاريخ الطلب</span><b>' + arDate(found.at) + "</b></div>" +
-            '<div class="sum-row"><span>الإجمالي</span><b>' + money(found.total) + "</b></div>" +
-            '<div class="sum-row"><span>الحالة</span><b><span class="st ' + STATUS[found.status].cls + '">' + STATUS[found.status].label + "</span></b></div>" +
-          "</div>" +
-          (canceled
-            ? '<div class="note">الطلب اتلغى. لو محتاج مساعدة كلّمنا على ' + esc(S.phones[0]) + "</div>"
-            : '<div class="timeline">' + steps.map(function (s, i) {
-                const cls = i < idx ? "done" : i === idx ? "now" : "";
-                return '<div class="tl-step ' + cls + '"><div class="tl-dot">' + (i <= idx ? STATUS[s].icon : i + 1) + "</div>" +
-                  "<div><b>" + STATUS[s].label + "</b><span>" + (i < idx ? "تم" : i === idx ? "الحالة الحالية" : "في الانتظار") + "</span></div></div>";
-              }).join("") + "</div>") +
-          '<div class="recap" style="margin-top:20px">' + found.items.map(function (i) {
-            return '<div class="sum-row"><span>' + esc(i.name) + " × " + i.qty + "</span><b>" + money(i.qty * i.price) + "</b></div>";
-          }).join("") + "</div>";
-      }
+      const looksPhone = /^0\d{9,}$/.test(q.replace(/\s/g, ""));
       return (
         '<div class="wrap"><div class="crumbs"><a href="#/">الرئيسية</a> ‹ <span>تتبع الطلب</span></div></div>' +
         '<section class="section tight"><div class="wrap">' +
-          '<div class="section-head"><div><h2>تتبع طلبك</h2><p>اكتب رقم الطلب أو رقم الموبايل اللي طلبت بيه</p></div></div>' +
-          '<div class="track-box"><form class="track-form" id="trackForm">' +
-            '<input id="trackQ" value="' + esc(q) + '" placeholder="مثال: HD-261209-4821 أو 01xxxxxxxxx" aria-label="رقم الطلب أو الموبايل">' +
+          '<div class="section-head"><div><h2>تتبع طلبك</h2><p>اكتب رقم الطلب ورقم الموبايل اللي طلبت بيه</p></div></div>' +
+          '<div class="track-box"><form class="track-form" id="trackForm" style="flex-wrap:wrap;gap:10px">' +
+            '<input id="trackNo" value="' + esc(looksPhone ? "" : q) + '" placeholder="رقم الطلب، مثال: HD-261223-4821" aria-label="رقم الطلب" style="flex:1 1 240px">' +
+            '<input id="trackPhone" value="' + esc(looksPhone ? q : "") + '" placeholder="رقم الموبايل" aria-label="رقم الموبايل" inputmode="tel" style="flex:1 1 180px">' +
             '<button class="btn" type="submit">تتبع</button></form>' +
-            result +
+            '<div id="trackResult"></div>' +
           "</div>" +
         "</div></section>"
       );
     },
     mount(seg) {
       const f = $("#trackForm");
-      if (f) f.addEventListener("submit", function (e) {
+      const box = $("#trackResult");
+      if (!f || !box) return;
+      const savedPhone = sessionStorage.getItem("hady_track_phone") || "";
+      if (savedPhone && $("#trackPhone")) $("#trackPhone").value = savedPhone;
+      async function lookup(no, phone) {
+        if (!no) { box.innerHTML = '<div class="note">اكتب رقم الطلب الأول.</div>'; return; }
+        box.innerHTML = '<div class="note">بندور على الطلب…</div>';
+        try {
+          const res = await api("/api/orders/" + encodeURIComponent(no) + "?phone=" + encodeURIComponent(phone));
+          const o = res.order;
+          box.innerHTML =
+            '<div class="summary" style="margin-top:20px;position:static">' +
+              '<div class="sum-row"><span>رقم الطلب</span><b>' + esc(o.no) + "</b></div>" +
+              '<div class="sum-row"><span>تاريخ الطلب</span><b>' + arDate(o.at) + "</b></div>" +
+              '<div class="sum-row"><span>الإجمالي</span><b>' + money(o.total) + "</b></div>" +
+              '<div class="sum-row"><span>الحالة</span><b><span class="st ' + STATUS[o.status].cls + '">' + STATUS[o.status].label + "</span></b></div>" +
+            "</div>" +
+            timeline(o.status) +
+            '<div class="recap" style="margin-top:20px">' + o.items.map(function (i) {
+              return '<div class="sum-row"><span>' + esc(i.name) + " × " + i.qty + "</span><b>" + money(i.qty * i.price) + "</b></div>";
+            }).join("") + "</div>";
+        } catch (err) {
+          if (err.status === 404) box.innerHTML = '<div class="note">مفيش طلب بالرقم ده. راجع رقم الطلب اللي وصلك بعد تأكيد الطلب.</div>';
+          else if (err.status === 403) box.innerHTML = '<div class="note">الرقم ده محتاج رقم الموبايل اللي اتعمل بيه الطلب.</div>';
+          else box.innerHTML = '<div class="note">مقدرناش نجيب حالة الطلب دلوقتي. جرّب تاني بعد شوية.</div>';
+        }
+      }
+      f.addEventListener("submit", function (e) {
         e.preventDefault();
-        const v = $("#trackQ").value.trim();
-        location.hash = "#/track" + (v ? "/" + encodeURIComponent(v) : "");
+        const no = $("#trackNo").value.trim();
+        const phone = digits($("#trackPhone").value);
+        sessionStorage.setItem("hady_track_phone", phone);
+        const target = "#/track/" + encodeURIComponent(no);
+        if (location.hash === target) lookup(no, phone);
+        else location.hash = target; /* the router re-mounts and looks it up with the saved phone */
       });
+      if (seg[0]) lookup(seg[0], digits(savedPhone));
     }
   };
 
   /* ---------------- admin ---------------- */
   V.admin = {
     render() {
-      const authed = sessionStorage.getItem("hady_admin") === "1";
-      if (!authed) {
-        return '<div class="wrap"><div class="gate"><div class="mark">🔐</div><h2>لوحة تحكم الصيدلية</h2>' +
-          "<p>ادخل كود الدخول لعرض الطلبات وإدارة حالتها.</p>" +
-          '<form id="gateForm"><input id="gatePass" type="password" placeholder="كود الدخول" aria-label="كود الدخول" style="text-align:center;margin-bottom:12px">' +
-          '<button class="btn btn-block" type="submit">دخول</button></form>' +
-          '<p style="margin-top:14px;font-size:.78rem">كود التجربة: <b dir="ltr">' + S.adminPass + "</b></p></div></div>";
-      }
-      const all = orders();
-      const revenue = all.filter((o) => o.status !== "canceled").reduce((s, o) => s + o.total, 0);
-      const avg = all.length ? Math.round(revenue / Math.max(1, all.filter((o) => o.status !== "canceled").length)) : 0;
-      const fresh = all.filter((o) => o.status === "new").length;
-      const sold = {};
-      all.forEach((o) => o.items.forEach((i) => { sold[i.name] = (sold[i.name] || 0) + i.qty; }));
-      const top = Object.keys(sold).sort((a, b) => sold[b] - sold[a]).slice(0, 3);
       return (
         '<div class="wrap"><div class="crumbs"><a href="#/">الرئيسية</a> ‹ <span>لوحة التحكم</span></div></div>' +
-        '<section class="section tight"><div class="wrap">' +
-          '<div class="section-head"><div><h2>لوحة تحكم الصيدلية</h2><p>الطلبات المسجلة على المتصفح ده</p></div>' +
-            '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" id="seedOrder">+ طلب تجريبي</button>' +
+        '<section class="section tight"><div class="wrap"><div id="adminRoot">' +
+          '<div class="empty"><div class="ico">⏳</div><h3>بنجهز اللوحة…</h3></div>' +
+        "</div></div></section>"
+      );
+    },
+    mount() {
+      const root = $("#adminRoot");
+      if (!root) return;
+
+      function gate() {
+        root.innerHTML =
+          '<div class="gate"><div class="mark">🔐</div><h2>لوحة تحكم الصيدلية</h2>' +
+          "<p>ادخل كود الدخول لعرض الطلبات وإدارة حالتها.</p>" +
+          '<form id="gateForm"><input id="gatePass" type="password" placeholder="كود الدخول" aria-label="كود الدخول" autocomplete="current-password" style="text-align:center;margin-bottom:12px">' +
+          '<button class="btn btn-block" type="submit">دخول</button></form>' +
+          '<p style="margin-top:14px;font-size:.78rem;color:var(--muted)">كود الدخول بيتظبط من إعدادات السيرفر.</p></div>';
+        const g = $("#gateForm");
+        g.addEventListener("submit", async function (e) {
+          e.preventDefault();
+          const btn = g.querySelector("button");
+          btn.disabled = true;
+          try {
+            await api("/api/admin/login", { method: "POST", body: JSON.stringify({ password: $("#gatePass").value }) });
+            panel();
+          } catch (err) {
+            btn.disabled = false;
+            toast(err.status === 429 ? "محاولات كتير، استنى شوية" : "كود الدخول غير صحيح", "bad");
+          }
+        });
+      }
+
+      async function panel() {
+        root.innerHTML = '<div class="empty"><div class="ico">⏳</div><h3>بنجيب الطلبات…</h3></div>';
+        let orders;
+        try {
+          const res = await api("/api/orders");
+          orders = res.orders || [];
+        } catch (err) {
+          if (err.status === 401) return gate();
+          root.innerHTML = '<div class="empty"><div class="ico">⚠️</div><h3>مقدرناش نجيب الطلبات</h3><p>جرّب تحديث الصفحة.</p></div>';
+          return;
+        }
+        const active = orders.filter((o) => o.status !== "canceled");
+        const revenue = active.reduce((s, o) => s + o.total, 0);
+        const avg = active.length ? Math.round(revenue / active.length) : 0;
+        const fresh = orders.filter((o) => o.status === "new").length;
+        const sold = {};
+        orders.forEach((o) => o.items.forEach((i) => { sold[i.name] = (sold[i.name] || 0) + i.qty; }));
+        const top = Object.keys(sold).sort((a, b) => sold[b] - sold[a]).slice(0, 3);
+        root.innerHTML =
+          '<div class="section-head"><div><h2>لوحة تحكم الصيدلية</h2><p>كل الطلبات المسجلة على السيرفر</p></div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" id="refreshAdmin">تحديث</button>' +
             '<button class="btn btn-danger btn-sm" id="logoutAdmin">خروج</button></div></div>' +
           '<div class="kpis">' +
-            '<div class="kpi"><span>عدد الطلبات</span><b>' + all.length + "</b></div>" +
+            '<div class="kpi"><span>عدد الطلبات</span><b>' + orders.length + "</b></div>" +
             '<div class="kpi acc"><span>إجمالي المبيعات</span><b>' + money(revenue) + "</b></div>" +
             '<div class="kpi"><span>متوسط الطلب</span><b>' + money(avg) + "</b></div>" +
             '<div class="kpi"><span>طلبات جديدة</span><b>' + fresh + "</b></div>" +
           "</div>" +
-          '<div class="note">كل طلب جديد بيتبعت تلقائيًا على إيميل الصيدلية <b dir="ltr">alqtahmd070@gmail.com</b>، وكمان بيتسجل هنا على المتصفح اللي اتعمل عليه الطلب. سجل كل الطلبات محفوظ في لوحة <a href="' + S.web3forms + '" target="_blank" rel="noopener" style="text-decoration:underline;font-weight:800">Web3Forms</a>.</div>' +
-          (all.length
-            ? '<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الموبايل</th><th>الأصناف</th><th>الإجمالي</th><th>الدفع</th><th>التاريخ</th><th>الحالة</th></tr></thead><tbody>' +
-              all.map(function (o) {
+          (orders.length
+            ? '<div class="table-wrap"><table><thead><tr><th>رقم الطلب</th><th>العميل</th><th>الموبايل</th><th>العنوان</th><th>الأصناف</th><th>الإجمالي</th><th>الدفع</th><th>التاريخ</th><th>الحالة</th></tr></thead><tbody>' +
+              orders.map(function (o) {
                 return "<tr><td><b>" + esc(o.no) + "</b></td><td>" + esc(o.customer.name) + "</td>" +
                   '<td dir="ltr" style="text-align:end">' + esc(o.customer.phone) + "</td>" +
+                  "<td>" + esc(o.customer.city) + "</td>" +
                   "<td>" + o.items.reduce((s, i) => s + i.qty, 0) + " صنف</td>" +
                   "<td><b>" + money(o.total) + "</b></td><td>" + esc(o.payment) + "</td>" +
                   "<td>" + arDate(o.at) + "</td>" +
@@ -353,40 +401,33 @@
                   "</select></td></tr>";
               }).join("") +
               "</tbody></table></div>"
-            : '<div class="empty"><div class="ico">📋</div><h3>مفيش طلبات لسه</h3><p>اعمل طلب من الموقع أو اضغط «طلب تجريبي» لعرض شكل اللوحة.</p><a class="btn" href="#/shop">اعمل طلب</a></div>') +
+            : '<div class="empty"><div class="ico">📋</div><h3>مفيش طلبات لسه</h3><p>أول ما حد يطلب من الموقع، الطلب هيظهر هنا.</p><a class="btn" href="#/shop">اعمل طلب</a></div>') +
           (top.length ? '<div class="form-card" style="margin-top:18px"><h3>الأكثر مبيعًا</h3><p class="hint">أعلى 3 أصناف في الطلبات المسجلة</p>' +
-            top.map(function (n, i) { return '<div class="sum-row"><span>' + (i + 1) + ". " + esc(n) + "</span><b>" + sold[n] + " عبوة</b></div>"; }).join("") + "</div>" : "") +
-        "</div></section>"
-      );
-    },
-    mount() {
-      const g = $("#gateForm");
-      if (g) g.addEventListener("submit", function (e) {
-        e.preventDefault();
-        if ($("#gatePass").value === S.adminPass) { sessionStorage.setItem("hady_admin", "1"); A.route(); }
-        else toast("كود الدخول غير صحيح", "bad");
-      });
-      const out = $("#logoutAdmin");
-      if (out) out.addEventListener("click", function () { sessionStorage.removeItem("hady_admin"); A.route(); });
-      const seed = $("#seedOrder");
-      if (seed) seed.addEventListener("click", function () {
-        const p1 = P[0], p2 = P[10];
-        const o = {
-          no: newOrderNo(), at: new Date().toISOString(),
-          items: [{ id: p1.id, name: p1.name, qty: 2, price: p1.price }, { id: p2.id, name: p2.name, qty: 1, price: p2.price }],
-          subtotal: p1.price * 2 + p2.price, delivery: 0, total: p1.price * 2 + p2.price,
-          customer: { name: "عميل تجريبي", phone: "01000000000", city: "القاهرة — مدينة نصر", address: "شارع عباس العقاد — عمارة 12", notes: "طلب تجريبي لعرض اللوحة" },
-          payment: "الدفع عند الاستلام", slot: "أسرع وقت ممكن (خلال 60 دقيقة)", status: "new", emailed: false
-        };
-        const a = orders(); a.unshift(o); saveOrders(a); toast("تمت إضافة طلب تجريبي", "ok"); A.route();
-      });
-      $$("[data-status]").forEach(function (s) {
-        s.addEventListener("change", function () {
-          const a = orders();
-          const o = a.find((x) => x.no === s.dataset.status);
-          if (o) { o.status = s.value; saveOrders(a); toast("تم تحديث حالة الطلب " + o.no, "ok"); A.route(); }
+            top.map(function (n, i) { return '<div class="sum-row"><span>' + (i + 1) + ". " + esc(n) + "</span><b>" + sold[n] + " عبوة</b></div>"; }).join("") + "</div>" : "");
+
+        $("#refreshAdmin").addEventListener("click", panel);
+        $("#logoutAdmin").addEventListener("click", async function () {
+          try { await api("/api/admin/login", { method: "DELETE" }); } catch (e) {}
+          gate();
         });
-      });
+        $$("[data-status]").forEach(function (s) {
+          s.addEventListener("change", async function () {
+            s.disabled = true;
+            try {
+              await api("/api/orders/" + encodeURIComponent(s.dataset.status), { method: "PATCH", body: JSON.stringify({ status: s.value }) });
+              toast("تم تحديث حالة الطلب " + s.dataset.status, "ok");
+              panel();
+            } catch (err) {
+              s.disabled = false;
+              toast(err.status === 401 ? "الجلسة انتهت، ادخل تاني" : "مقدرناش نحدّث الحالة", "bad");
+            }
+          });
+        });
+      }
+
+      api("/api/admin/session")
+        .then(function (r) { return r.admin ? panel() : gate(); })
+        .catch(function () { gate(); });
     }
   };
 })();

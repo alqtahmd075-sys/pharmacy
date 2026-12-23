@@ -1,0 +1,11 @@
+{
+  "name": "alhady-pharmacy",
+  "version": "1.1.0",
+  "private": true,
+  "description": "ALHADY Pharmacy storefront with server-side orders API",
+  "scripts": {
+    "dev": "node dev-server.cjs",
+    "check": "node --check app.js && node --check orders.js && node --check data.js && node --check dev-server.cjs"
+  },
+  "engines": { "node": "22.x" }
+}
