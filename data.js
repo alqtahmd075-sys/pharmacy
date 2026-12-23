@@ -20,11 +20,8 @@
       tagline: "الدوا بيوصلك لحد باب البيت",
       phones: ["01202022003", "01021946722"],
       whatsapp: "201202022003",
-      emailKey: "732bd052-feaa-4f64-8e24-f7e9356cb83d",
       deliveryFee: 25,
       freeDeliveryOver: 350,
-      adminPass: "hady2026",
-      web3forms: "https://app.web3forms.com/dashboard",
       hours: "من 9 صباحًا لـ 12 بالليل — طول أيام الأسبوع"
     },
 
